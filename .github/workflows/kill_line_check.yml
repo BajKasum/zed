@@ -1,0 +1,57 @@
+name: Kill line check
+
+on:
+  push:
+    branches: [ci-kill-line]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  before_and_after:
+    name: New test with and without the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Kill, cut and soft wrap tests with the fix
+        run: cargo test --locked -p editor --lib -- kill_ring cut_ soft_wrap
+      - name: New test fails without the fix
+        run: |
+          sed -i 's/sel\.end = movement::line_end(snapshot, sel\.end, false);/sel.end = DisplayPoint::new(sel.end.row(), snapshot.line_len(sel.end.row()));/' crates/editor/src/clipboard.rs
+          git diff --stat
+          git diff --quiet && exit 1
+          cargo test --locked -p editor --lib -- test_kill_ring_cut_ignores_soft_wraps 2>&1 | tee before.log || true
+          grep -q "test result: FAILED. 0 passed; 1 failed" before.log
+
+  full_editor:
+    name: All editor tests, format and clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Install nextest
+        run: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"
+      - name: All editor tests
+        run: cargo nextest run --locked -p editor --no-fail-fast
+      - name: Clippy
+        run: cargo clippy --locked -p editor --all-targets -- --deny warnings
